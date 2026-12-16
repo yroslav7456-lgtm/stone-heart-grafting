@@ -1,0 +1,9 @@
+# Durations use server ticks: 20 ticks = 1 second at normal server speed.
+duration-seconds: 15
+cooldown-seconds: 30
+selection-seconds: 15
+# 4 damage points = 2 hearts before armor / other damage modifiers.
+damage: 4.0
+hit-interval-ticks: 10
+# Maximum distance between player, mob and block while linked.
+max-distance: 24.0

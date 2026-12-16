@@ -1,0 +1,14 @@
+name: StoneHeart
+version: '1.0.0'
+main: ua.stoneheart.StoneHeartPlugin
+api-version: '1.21'
+description: Graft a mob's life onto a block.
+commands:
+  stoneheart:
+    description: Receive a grafting needle or cancel your graft.
+    usage: /stoneheart [cancel]
+    permission: stoneheart.use
+permissions:
+  stoneheart.use:
+    description: Use the grafting needle and receive one with /stoneheart.
+    default: op
