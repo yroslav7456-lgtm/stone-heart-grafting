@@ -1,0 +1,7 @@
+{
+  "name": "stone-heart-integration",
+  "private": true,
+  "description": "Development-only real Paper server playtests; never bundled in the plugin",
+  "scripts": { "test": "node playtest.cjs" },
+  "dependencies": { "mineflayer": "4.33.0", "rcon-client": "4.2.5" }
+}

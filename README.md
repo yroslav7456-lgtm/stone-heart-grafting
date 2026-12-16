@@ -72,7 +72,17 @@ Manual in-game checklist (requires a running Paper server and Minecraft client):
 - Repeat with Creative, and verify the needle does not destroy its linked block.
 - With a protection plugin installed, confirm protected mobs cannot be damaged.
 
-Automated tests do not replace an in-game playtest.
+**Live-server verification (2026-12-16):** 31 network-client checks passed on
+Paper 1.21.1 build 133 / Temurin Java 21.0.11. These exercised actual client
+interaction packets, entity health, block preservation, particle packets,
+cooldowns (including reconnect), cancellation, selection expiry, distance,
+dimension changes, mob death and block removal. No StoneHeart exceptions were
+observed. The default production config was used throughout. The separate
+vanilla Minecraft 1.21.1 graphical client was also launched and connected for
+hands-on testing. See [integration test instructions](tools/integration/README.md).
+
+The network checks validate particle delivery, not their graphical appearance.
+Third-party protection-plugin compatibility still requires separate testing.
 
 ## AI disclosure
 
