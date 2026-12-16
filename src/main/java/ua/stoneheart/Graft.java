@@ -1,48 +1,43 @@
 package ua.stoneheart;
 
+import net.kyori.adventure.bossbar.BossBar;
 import org.bukkit.Location;
-import org.bukkit.Material;
-import org.bukkit.block.Block;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 
-/** A temporary rule connecting one loaded block to one living mob. */
+/** Disjoint directed edge: incoming damage to source is offered to recipient. */
 final class Graft {
-    final Mob mob;
-    final Location anchor;
-    private final Material originalType;
-    private final long expiresAt;
-    private long nextHit;
+    final Player owner;
+    final Mob source;
+    final Mob recipient;
+    final long startedAt;
+    final long expiresAt;
+    BossBar bar;
+    long lastTransfer = -100;
+    double transferred;
 
-    Graft(Mob mob, Block block, long expiresAt) {
-        this.mob = mob;
-        this.anchor = block.getLocation().add(0.5, 0.5, 0.5);
-        this.originalType = block.getType();
-        this.expiresAt = expiresAt;
+    Graft(Player owner, Mob source, Mob recipient, long startedAt, long duration) {
+        this.owner = owner;
+        this.source = source;
+        this.recipient = recipient;
+        this.startedAt = startedAt;
+        this.expiresAt = startedAt + duration;
     }
 
-    boolean matches(Block block) {
-        return anchor.getWorld().equals(block.getWorld())
-                && anchor.getBlockX() == block.getX()
-                && anchor.getBlockY() == block.getY()
-                && anchor.getBlockZ() == block.getZ();
-    }
-
-    boolean valid(Player owner, long tick, double maxDistance) {
-        // Check loading before getBlock(), so the spell never loads chunks.
-        return tick < expiresAt && owner.isOnline() && !owner.isDead()
-                && mob.isValid() && !mob.isDead()
-                && anchor.getWorld().isChunkLoaded(anchor.getBlockX() >> 4, anchor.getBlockZ() >> 4)
-                && anchor.getBlock().getType() == originalType
-                && near(anchor, owner.getLocation(), maxDistance)
-                && near(anchor, mob.getLocation(), maxDistance)
-                && near(owner.getLocation(), mob.getLocation(), maxDistance);
-    }
-
-    boolean takeHit(long tick, long interval) {
-        if (tick < nextHit) return false;
-        nextHit = tick + interval;
-        return true;
+    String ended(long tick, double range) {
+        if (!owner.isOnline()) return "Ти вийшов із гри.";
+        if (owner.isDead()) return "Заклинач загинув.";
+        if (!owner.hasPermission("stoneheart.use")) return "Немає дозволу на заклинання.";
+        if (tick >= expiresAt) return "Час заклинання вичерпано.";
+        if (source.isDead() || recipient.isDead()) return "Одна з цілей загинула.";
+        if (!source.isValid() || !recipient.isValid()) return "Одна з цілей більше недоступна.";
+        if (source.isInvulnerable() || recipient.isInvulnerable()) return "Одна з цілей стала невразливою.";
+        if (!near(owner.getLocation(), source.getLocation(), range)
+                || !near(owner.getLocation(), recipient.getLocation(), range)
+                || !near(source.getLocation(), recipient.getLocation(), range)) {
+            return "Цілі розділив світ або відстань понад " + (int) range + " блоки.";
+        }
+        return null;
     }
 
     static boolean near(Location a, Location b, double distance) {

@@ -1,9 +1,7 @@
 # Durations use server ticks: 20 ticks = 1 second at normal server speed.
 duration-seconds: 15
-cooldown-seconds: 30
+cooldown-seconds: 20
 selection-seconds: 15
-# 4 damage points = 2 hearts before armor / other damage modifiers.
-damage: 4.0
-hit-interval-ticks: 10
-# Maximum distance between player, mob and block while linked.
+# Every pair (caster/source, caster/recipient, source/recipient) must stay in range.
+# Attacks retain their real damage; there is no fixed damage or custom hit throttle.
 max-distance: 24.0

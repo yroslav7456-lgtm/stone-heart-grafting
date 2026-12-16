@@ -1,7 +1,7 @@
 plugins { java }
 
 group = "ua.stoneheart"
-version = "1.0.0"
+version = "2.0.0"
 
 repositories {
     mavenCentral()

@@ -7,23 +7,22 @@ import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
-import org.bukkit.Color;
 import org.bukkit.GameMode;
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
-import org.bukkit.Particle;
 import org.bukkit.Sound;
-import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.ProxiedCommandSender;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Tameable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
-import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -31,27 +30,25 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.util.Vector;
 
 public final class StoneHeartPlugin extends JavaPlugin implements Listener {
     private record Selection(UUID mob, long expiresAt) {}
     private final Map<UUID, Selection> selections = new HashMap<>();
     private final Map<UUID, Graft> grafts = new HashMap<>();
+    private final Map<UUID, Graft> participants = new HashMap<>();
     private final Map<UUID, Long> cooldowns = new HashMap<>();
-    private final Particle.DustOptions thread = new Particle.DustOptions(Color.fromRGB(185, 45, 90), 0.8f);
+    private final DamageRelay relay = new DamageRelay();
     private NamespacedKey needleKey;
-    private long tick;
-    private long duration, cooldown, selectionDuration, hitInterval;
-    private double damage, range;
+    private long tick, duration, cooldown, selectionDuration;
+    private double range;
 
     @Override public void onEnable() {
         saveDefaultConfig();
         duration = seconds("duration-seconds", 15);
-        cooldown = seconds("cooldown-seconds", 30);
+        cooldown = seconds("cooldown-seconds", 20);
         selectionDuration = seconds("selection-seconds", 15);
-        hitInterval = Math.clamp(getConfig().getLong("hit-interval-ticks", 10), 10, 1200);
-        damage = bounded("damage", 4, 0.1, 100);
-        range = bounded("max-distance", 24, 2, 64);
+        double configuredRange = getConfig().getDouble("max-distance", 24);
+        range = Double.isFinite(configuredRange) ? Math.clamp(configuredRange, 4, 64) : 24;
         needleKey = new NamespacedKey(this, "needle");
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::pulse, 1, 1);
@@ -61,45 +58,56 @@ public final class StoneHeartPlugin extends JavaPlugin implements Listener {
         return Math.clamp(getConfig().getLong(key, fallback), 1, 3600) * 20;
     }
 
-    private double bounded(String key, double fallback, double min, double max) {
-        double value = getConfig().getDouble(key, fallback);
-        return Double.isFinite(value) ? Math.clamp(value, min, max) : fallback;
-    }
-
     @Override public void onDisable() {
         getServer().getScheduler().cancelTasks(this);
+        for (Graft graft : grafts.values()) SpellVisuals.end(graft);
         selections.clear();
         grafts.clear();
+        participants.clear();
         cooldowns.clear();
     }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (sender instanceof ProxiedCommandSender proxy) sender = proxy.getCallee();
+        if (args.length == 2 && args[0].equalsIgnoreCase("give")) {
+            if (!sender.hasPermission("stoneheart.admin")) {
+                sender.sendMessage("Потрібен дозвіл stoneheart.admin.");
+                return true;
+            }
+            Player target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) sender.sendMessage("Гравець має бути онлайн.");
+            else giveNeedle(target);
+            return true;
+        }
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("Ця команда доступна лише гравцям.");
+            sender.sendMessage("Команда для гравців: /graft [cancel].");
             return true;
         }
         if (!player.hasPermission("stoneheart.use")) return true;
         if (args.length == 1 && args[0].equalsIgnoreCase("cancel")) {
-            selections.remove(player.getUniqueId());
-            grafts.remove(player.getUniqueId());
-            tell(player, "Прищеплення скасовано. Перезарядка залишається.");
+            cancel(player);
             return true;
         }
         if (args.length != 0) return false;
+        giveNeedle(player);
+        return true;
+    }
+
+    private void giveNeedle(Player player) {
         ItemStack needle = new ItemStack(Material.STICK);
         var meta = needle.getItemMeta();
-        meta.displayName(Component.text("Голка прищеплення", NamedTextColor.LIGHT_PURPLE));
-        meta.lore(List.of(Component.text("ПКМ: моб → блок", NamedTextColor.GRAY),
-                Component.text("ЛКМ по блоку: поранити моба", NamedTextColor.GRAY),
-                Component.text("Shift + ПКМ: скасувати", NamedTextColor.GRAY)));
+        meta.displayName(Component.text("Голка чужої рани", NamedTextColor.LIGHT_PURPLE));
+        meta.lore(List.of(Component.text("ПКМ: перший моб → другий моб", NamedTextColor.AQUA),
+                Component.text("Шкода першому переходить на другого", NamedTextColor.GRAY),
+                Component.text("Після зв’язування бий першого мечем", NamedTextColor.GRAY),
+                Component.text("Shift + ПКМ голкою: скасувати", NamedTextColor.GRAY)));
         meta.getPersistentDataContainer().set(needleKey, PersistentDataType.BYTE, (byte) 1);
         needle.setItemMeta(meta);
         if (!player.getInventory().addItem(needle).isEmpty()) {
-            tell(player, "Звільни місце в інвентарі й повтори команду.");
+            SpellVisuals.tell(player, "Звільни місце в інвентарі й повтори команду.");
         } else {
-            tell(player, "Обери моба правою кнопкою, потім — твердий блок.");
+            SpellVisuals.tell(player, "ПКМ голкою по приманці, потім по приймачу. Після цього бий приманку будь-якою зброєю.");
         }
-        return true;
     }
 
     private boolean wielding(Player player) {
@@ -109,15 +117,21 @@ public final class StoneHeartPlugin extends JavaPlugin implements Listener {
                 && item.getItemMeta().getPersistentDataContainer().has(needleKey, PersistentDataType.BYTE);
     }
 
-    private boolean ready(Player player) {
-        UUID id = player.getUniqueId();
-        if (grafts.containsKey(id)) {
-            tell(player, "Зв’язок уже існує. Shift + ПКМ, щоб розірвати його.");
+    private boolean selectable(Player player, Mob mob) {
+        if (!mob.isValid() || mob.isDead() || mob.isInvulnerable()) {
+            SpellVisuals.tell(player, "Потрібен живий, завантажений і вразливий моб.");
             return false;
         }
-        long remaining = cooldowns.getOrDefault(id, 0L) - tick;
-        if (remaining > 0) {
-            tell(player, "Перезарядка: " + (remaining + 19) / 20 + " с.");
+        if (mob instanceof Tameable pet && pet.isTamed()) {
+            SpellVisuals.tell(player, "Приручені тварини захищені від прищеплення.");
+            return false;
+        }
+        if (participants.containsKey(mob.getUniqueId())) {
+            SpellVisuals.tell(player, "Цей моб уже вплетений у зв’язок.");
+            return false;
+        }
+        if (!Graft.near(player.getLocation(), mob.getLocation(), range)) {
+            SpellVisuals.tell(player, "Підійди ближче до моба.");
             return false;
         }
         return true;
@@ -128,128 +142,150 @@ public final class StoneHeartPlugin extends JavaPlugin implements Listener {
         Player player = event.getPlayer();
         if (event.getHand() != EquipmentSlot.HAND || !wielding(player)) return;
         event.setCancelled(true);
-        if (cancelGesture(player) || !ready(player)) return;
-        if (!(event.getRightClicked() instanceof Mob mob) || !mob.isValid() || mob.isDead()) {
-            tell(player, "Обери живого моба. Гравців і стійки для броні прищепити не можна.");
+        if (player.isSneaking()) { cancel(player); return; }
+        UUID owner = player.getUniqueId();
+        if (grafts.containsKey(owner)) {
+            SpellVisuals.tell(player, "Зв’язок уже діє. Бий ПЕРШОГО моба мечем. Shift + ПКМ голкою — розірвати.");
             return;
         }
-        if (!Graft.near(player.getLocation(), mob.getLocation(), range)) return;
-        selections.put(player.getUniqueId(), new Selection(mob.getUniqueId(), tick + selectionDuration));
-        tell(player, "Моба обрано. Тепер натисни ПКМ по твердому блоку.");
-        player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.7f, 1.4f);
+        long remaining = cooldowns.getOrDefault(owner, 0L) - tick;
+        if (remaining > 0) {
+            SpellVisuals.tell(player, "Перезарядка: " + (remaining + 19) / 20 + " с.");
+            return;
+        }
+        if (!(event.getRightClicked() instanceof Mob mob)) {
+            SpellVisuals.tell(player, "Обери моба. Гравці та стійки для броні не можуть бути цілями.");
+            return;
+        }
+        if (!selectable(player, mob)) return;
+        Selection selection = selections.get(owner);
+        if (selection == null || tick >= selection.expiresAt()) {
+            selections.put(owner, new Selection(mob.getUniqueId(), tick + selectionDuration));
+            SpellVisuals.tell(player, "1/2: приманку обрано. Тепер ПКМ по ІНШОМУ мобу — він отримуватиме шкоду.");
+            player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.6f, 1.5f);
+            return;
+        }
+        if (selection.mob().equals(mob.getUniqueId())) {
+            SpellVisuals.tell(player, "Це та сама ціль. Обери іншого моба або Shift + ПКМ, щоб скинути вибір.");
+            return;
+        }
+        if (!(Bukkit.getEntity(selection.mob()) instanceof Mob source) || !selectable(player, source)) {
+            selections.remove(owner);
+            SpellVisuals.tell(player, "Перша ціль недоступна. Почни вибір знову.");
+            return;
+        }
+        if (!Graft.near(source.getLocation(), mob.getLocation(), range)) {
+            SpellVisuals.tell(player, "Між двома цілями має бути не більше " + (int) range + " блоків.");
+            return;
+        }
+        Graft graft = new Graft(player, source, mob, tick, duration);
+        grafts.put(owner, graft);
+        participants.put(source.getUniqueId(), graft);
+        participants.put(mob.getUniqueId(), graft);
+        selections.remove(owner);
+        cooldowns.put(owner, tick + cooldown);
+        SpellVisuals.begin(graft);
+        SpellVisuals.tell(player, "Чужа рана сплетена на " + duration / 20 + " с. Прибери голку й бий першого моба мечем!");
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void interact(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
-        if (event.getHand() != EquipmentSlot.HAND || !wielding(player)) return;
-        Action action = event.getAction();
-        if (action == Action.LEFT_CLICK_BLOCK) {
-            // Respect an earlier protection plugin's decision about the block.
-            if (event.useInteractedBlock() != org.bukkit.event.Event.Result.DENY) hit(event);
-            return;
+        if (event.getHand() != EquipmentSlot.HAND || !wielding(event.getPlayer())) return;
+        if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        // Air use may be pre-cancelled by vanilla, but must still allow the cancel gesture.
+        if (event.getPlayer().isSneaking()) {
+            event.setCancelled(true);
+            cancel(event.getPlayer());
         }
-        if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
-        // Air interactions can be pre-cancelled by vanilla; cancellation must still work.
-        if (action == Action.RIGHT_CLICK_BLOCK
-                && event.useInteractedBlock() == org.bukkit.event.Event.Result.DENY) return;
-        event.setCancelled(true);
-        if (cancelGesture(player) || action == Action.RIGHT_CLICK_AIR || !ready(player)) return;
-        Selection selected = selections.get(player.getUniqueId());
-        if (selected == null || tick >= selected.expiresAt()) {
-            selections.remove(player.getUniqueId());
-            tell(player, "Спочатку обери моба правою кнопкою.");
-            return;
-        }
-        Block block = event.getClickedBlock();
-        if (block == null || !block.getType().isSolid() || block.getType().getHardness() < 0) {
-            tell(player, "Потрібен твердий блок, який можна зламати.");
-            return;
-        }
-        if (!(Bukkit.getEntity(selected.mob()) instanceof Mob mob)) {
-            selections.remove(player.getUniqueId());
-            tell(player, "Обраний моб більше недоступний.");
-            return;
-        }
-        Graft graft = new Graft(mob, block, tick + duration);
-        if (!graft.valid(player, tick, range)) {
-            tell(player, "Підійди ближче: моб і блок мають бути поруч у тому самому світі.");
-            return;
-        }
-        grafts.put(player.getUniqueId(), graft);
-        selections.remove(player.getUniqueId());
-        cooldowns.put(player.getUniqueId(), tick + cooldown);
-        tell(player, "Камінь отримав серце. Бий блок голкою! Зв’язок: " + duration / 20 + " с.");
-        player.playSound(graft.anchor, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 0.7f, 1.5f);
     }
 
-    private boolean cancelGesture(Player player) {
-        if (!player.isSneaking()) return false;
+    private void cancel(Player player) {
         selections.remove(player.getUniqueId());
-        grafts.remove(player.getUniqueId());
-        tell(player, "Зв’язок розірвано. Перезарядка залишається.");
-        return true;
-    }
-
-    private void hit(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
         Graft graft = grafts.get(player.getUniqueId());
-        if (graft == null || !graft.matches(event.getClickedBlock())) return;
-        event.setCancelled(true); // The needle attacks the concept, preserving the block.
-        if (!graft.valid(player, tick, range)) {
-            grafts.remove(player.getUniqueId());
-            tell(player, "Зв’язок згас.");
-            return;
-        }
-        if (!graft.takeHit(tick, hitInterval)) return;
-        // Normal attributed damage: armor, invulnerability frames and damage events still apply.
-        graft.mob.damage(damage, player);
-        player.getWorld().spawnParticle(Particle.HEART, graft.anchor.clone().add(0, 0.6, 0), 2, 0.15, 0.15, 0.15);
-        player.playSound(graft.anchor, Sound.BLOCK_AMETHYST_BLOCK_HIT, 0.8f, 0.7f);
+        if (graft != null) end(graft, "Розірвано твоїм жестом.");
+        else SpellVisuals.tell(player, "Вибір скинуто. Перезарядка, якщо була, залишається.");
+        player.sendActionBar(Component.empty());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void preventCreativeBreak(BlockBreakEvent event) {
-        // Creative mode can attempt instant breaking even when left-click was cancelled.
-        Graft graft = grafts.get(event.getPlayer().getUniqueId());
-        if (graft != null && wielding(event.getPlayer()) && graft.matches(event.getBlock())) {
-            event.setCancelled(true);
+    public void damage(EntityDamageEvent event) {
+        if (relay.active() || event.getDamage() <= 0 || !Double.isFinite(event.getDamage())) return;
+        if (event.getCause() == EntityDamageEvent.DamageCause.KILL
+                || event.getCause() == EntityDamageEvent.DamageCause.VOID
+                || event.getCause() == EntityDamageEvent.DamageCause.SUICIDE) return;
+        Graft graft = participants.get(event.getEntity().getUniqueId());
+        if (graft == null || !event.getEntity().equals(graft.source)) return;
+        String reason = graft.ended(tick, range);
+        if (reason != null) { end(graft, reason); return; }
+        double before = graft.recipient.getHealth() + graft.recipient.getAbsorptionAmount();
+        boolean accepted = relay.transfer(event, graft.recipient);
+        if (!accepted) {
+            end(graft, "Перенесення заблоковано захистом приймача. Початкова шкода діє звичайно.");
+            return;
         }
+        event.setCancelled(true);
+        double lost = Math.max(0, before - graft.recipient.getHealth() - graft.recipient.getAbsorptionAmount());
+        SpellVisuals.impact(graft, lost, tick);
+        if (graft.recipient.isDead()) end(graft, "Приймач загинув. Чужа рана завершена.");
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void observeDamage(EntityDamageEvent event) { relay.observe(event); }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void death(EntityDeathEvent event) {
+        if (relay.active()) return; // Finish recipient death inside transfer before removing state.
+        Graft graft = participants.get(event.getEntity().getUniqueId());
+        if (graft != null) end(graft, "Одна з цілей загинула.");
     }
 
     @EventHandler public void quit(PlayerQuitEvent event) {
-        selections.remove(event.getPlayer().getUniqueId());
-        grafts.remove(event.getPlayer().getUniqueId());
-        // Keep the cooldown until expiry, so reconnecting cannot bypass it.
+        UUID owner = event.getPlayer().getUniqueId();
+        selections.remove(owner);
+        Graft graft = grafts.get(owner);
+        if (graft != null) end(graft, "Заклинач вийшов із гри.");
+        // Keep cooldown until expiry: reconnecting cannot bypass it.
+    }
+
+    private void end(Graft graft, String reason) {
+        if (!grafts.remove(graft.owner.getUniqueId(), graft)) return;
+        participants.remove(graft.source.getUniqueId(), graft);
+        participants.remove(graft.recipient.getUniqueId(), graft);
+        SpellVisuals.end(graft);
+        if (graft.owner.isOnline()) SpellVisuals.tell(graft.owner, reason);
     }
 
     private void pulse() {
         tick++;
         if (tick % 5 != 0) return;
-        selections.entrySet().removeIf(entry -> tick >= entry.getValue().expiresAt());
         cooldowns.entrySet().removeIf(entry -> tick >= entry.getValue());
-        var iterator = grafts.entrySet().iterator();
-        while (iterator.hasNext()) {
-            var entry = iterator.next();
+        var selectionIterator = selections.entrySet().iterator();
+        while (selectionIterator.hasNext()) {
+            var entry = selectionIterator.next();
             Player player = Bukkit.getPlayer(entry.getKey());
-            Graft graft = entry.getValue();
-            if (player == null || !player.hasPermission("stoneheart.use") || !graft.valid(player, tick, range)) {
-                iterator.remove();
-                if (player != null) tell(player, "Зв’язок згас.");
+            var selected = Bukkit.getEntity(entry.getValue().mob());
+            if (player == null || !player.hasPermission("stoneheart.use") || player.isDead()
+                    || tick >= entry.getValue().expiresAt() || !(selected instanceof Mob mob)
+                    || !mob.isValid() || mob.isDead() || !Graft.near(player.getLocation(), mob.getLocation(), range)) {
+                selectionIterator.remove();
+                if (player != null) SpellVisuals.tell(player, "Вибір першої цілі згас. Почни знову.");
                 continue;
             }
-            Location end = graft.mob.getLocation().add(0, graft.mob.getHeight() * 0.5, 0);
-            Vector delta = end.toVector().subtract(graft.anchor.toVector());
-            int steps = Math.max(1, Math.min(48, (int) Math.ceil(delta.length() * 2)));
-            for (int i = 0; i <= steps; i++) {
-                Location point = graft.anchor.clone().add(delta.clone().multiply((double) i / steps));
-                player.getWorld().spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0, thread);
+            SpellVisuals.ring(mob, tick, true);
+            player.sendActionBar(Component.text("1/2 ПРИМАНКА → обери іншого моба · "
+                    + (entry.getValue().expiresAt() - tick + 19) / 20 + " с", NamedTextColor.AQUA));
+        }
+        for (Graft graft : List.copyOf(grafts.values())) {
+            String reason = graft.ended(tick, range);
+            if (reason != null) end(graft, reason);
+            else SpellVisuals.pulse(graft, tick);
+        }
+        for (var entry : cooldowns.entrySet()) {
+            Player player = Bukkit.getPlayer(entry.getKey());
+            if (player != null && wielding(player) && !grafts.containsKey(entry.getKey())) {
+                player.sendActionBar(Component.text("Чужа рана · перезарядка "
+                        + (entry.getValue() - tick + 19) / 20 + " с", NamedTextColor.GRAY));
             }
         }
-    }
-
-    private void tell(Player player, String text) {
-        player.sendMessage(Component.text("[Камінь із серцем] ", NamedTextColor.LIGHT_PURPLE)
-                .append(Component.text(text, NamedTextColor.GRAY)));
     }
 }
