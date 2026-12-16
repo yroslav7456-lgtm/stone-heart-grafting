@@ -15,5 +15,8 @@ jobs:
         run: bash gradlew clean build --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: StoneHeart
-          path: build/libs/StoneHeart-*.jar
+          name: ForeignWound-submission
+          path: |
+            build/libs/ForeignWound-*.jar
+            build/distributions/ForeignWound-*-submission.zip
+            build/checksums/SHA256SUMS.txt

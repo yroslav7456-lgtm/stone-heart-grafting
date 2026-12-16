@@ -9,7 +9,6 @@ import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.Mob;
-import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
 final class SpellVisuals {
@@ -36,14 +35,14 @@ final class SpellVisuals {
 
     static Location center(Mob mob) { return mob.getLocation().add(0, mob.getHeight() * 0.6, 0); }
 
-    static void begin(Graft graft) {
-        graft.bar = BossBar.bossBar(Component.text("Чужа рана", NamedTextColor.LIGHT_PURPLE),
+    static void begin(Graft graft, Messages text) {
+        graft.bar = BossBar.bossBar(Component.text(text.get("spell.name"), NamedTextColor.LIGHT_PURPLE),
                 1f, BossBar.Color.PURPLE, BossBar.Overlay.PROGRESS);
         graft.owner.showBossBar(graft.bar);
         graft.owner.playSound(graft.owner.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 0.6f, 1.5f);
     }
 
-    static void pulse(Graft graft, long tick) {
+    static void pulse(Graft graft, long tick, Messages text) {
         ring(graft.source, tick, true);
         ring(graft.recipient, tick, false);
         Location start = center(graft.source);
@@ -64,13 +63,12 @@ final class SpellVisuals {
                     start.clone().add(delta.clone().multiply(impactPhase)), 3, 0.08, 0.08, 0.08, 0.01);
         }
         long remaining = (graft.expiresAt - tick + 19) / 20;
-        graft.bar.name(Component.text("Чужа рана · " + remaining + " с · перенесено "
-                + hearts(graft.transferred) + " ♥", NamedTextColor.LIGHT_PURPLE));
+        graft.bar.name(Component.text(text.get("bar.active", remaining, hearts(graft.transferred)), NamedTextColor.LIGHT_PURPLE));
         graft.bar.progress(Math.clamp((float) (graft.expiresAt - tick) / (graft.expiresAt - graft.startedAt), 0f, 1f));
-        graft.owner.sendActionBar(Component.text("ПРИМАНКА " + hearts(graft.source.getHealth()) + " ♥", NamedTextColor.AQUA)
+        graft.owner.sendActionBar(Component.text(text.get("hud.source", hearts(graft.source.getHealth())), NamedTextColor.AQUA)
                 .append(Component.text("  →  ", NamedTextColor.WHITE))
-                .append(Component.text("ПРИЙМАЧ " + hearts(graft.recipient.getHealth()) + " ♥", NamedTextColor.RED))
-                .append(Component.text(" · бий першого будь-якою зброєю", NamedTextColor.GRAY)));
+                .append(Component.text(text.get("hud.recipient", hearts(graft.recipient.getHealth())), NamedTextColor.RED))
+                .append(Component.text(" · " + text.get("hud.hint"), NamedTextColor.GRAY)));
     }
 
     static void impact(Graft graft, double actualDamage, long tick) {
@@ -88,8 +86,4 @@ final class SpellVisuals {
         if (graft.owner.isOnline()) graft.owner.playSound(graft.owner.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_BREAK, 0.4f, 1.6f);
     }
 
-    static void tell(Player player, String text) {
-        player.sendMessage(Component.text("[Чужа рана] ", NamedTextColor.LIGHT_PURPLE)
-                .append(Component.text(text, NamedTextColor.GRAY)));
-    }
 }

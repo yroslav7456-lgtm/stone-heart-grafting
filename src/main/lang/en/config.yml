@@ -1,4 +1,4 @@
-# Durations use server ticks: 20 ticks = 1 second at normal server speed.
+# Timings use server ticks: 20 ticks = 1 second at normal server speed.
 duration-seconds: 15
 cooldown-seconds: 20
 selection-seconds: 15

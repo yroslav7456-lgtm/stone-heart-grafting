@@ -5,7 +5,7 @@ in the JAR. Mineflayer sends real Minecraft 1.21.1 interactions, melee attacks
 and bow use. RCON queries the server's actual entity health and sets up fixtures.
 
 Use a disposable Paper 1.21.1 server under `.local-test/`, install
-`StoneHeart-2.0.0.jar`, and use the default plugin config. Bind to loopback:
+one `ForeignWound-2.1.0-en.jar` or `ForeignWound-2.1.0-uk.jar`, and use the default plugin config. Bind to loopback:
 
 ```properties
 server-ip=127.0.0.1
@@ -34,17 +34,21 @@ tagged fixtures, and creates operator bot accounts. **Do not run while someone
 is playing in this disposable world.** Fresh accounts isolate cooldown tests;
 production spell timings and damage rules are not shortened or bypassed.
 
-Results are written to `.local-test/playtest-result.json`. Server/client data,
+The default expected language is English. Set environment variable
+`WOUND_TEST_LANGUAGE=uk` when testing the Ukrainian JAR. Optionally set
+`WOUND_TEST_DIR` to the absolute path of another disposable server directory;
+both tools otherwise use `.local-test/`.
+
+Results are written to `playtest-result-en.json` or `playtest-result-uk.json` in
+the selected test directory. Server/client data,
 credentials, installed dependencies and logs are excluded from Git. Particle
 checks verify delivery, not subjective visual quality. Test tools also verify
 real charged sword attacks and an actual server-side arrow shot, environmental
 damage, direction, armor applied once, multiple casters, cancellation, reconnect,
 expiry, range, dimension changes, death and invalid selections.
 
-**2026-12-16 result:** all **36 real-client checks passed** on Paper 1.21.1 build
-133 / Java 21.0.11 using the default v2 config, alongside 10 passing unit tests.
-The actual tested JAR SHA-256 was
-`c4bb9f2dc5853815a15baebd9845eee6a8a8fa695330441072c865d069d53fd4`.
+The 2.1.0 suite also checks localized item name/lore and boss bar text. Final
+artifact hashes and per-language results are in [VALIDATION.md](../../docs/VALIDATION.md).
 
 For a human already connected to the disposable server:
 
@@ -57,6 +61,9 @@ status, teleports the player to a platform, switches them to Survival, and place
 the needle, sword, bow, arrows and spawn eggs in the hotbar. Both demo mobs have
 100 health and knockback resistance to make repeated demonstrations easier;
 the plugin itself does not grant those properties.
+
+Demo labels follow `WOUND_TEST_LANGUAGE` as well; they are development-world
+fixtures, not entities created by the production spell.
 
 The production permission and spell are used, including the administrative
 `/graft give <player>` command. No pre-created link or special demo damage code is used.

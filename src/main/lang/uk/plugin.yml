@@ -1,0 +1,19 @@
+name: StoneHeart
+version: '${version}'
+main: ua.stoneheart.StoneHeartPlugin
+api-version: '1.21'
+description: Чужа рана — прищеплення шкоди одного моба іншому.
+commands:
+  stoneheart:
+    aliases: [graft, wound]
+    description: Отримати голку чужої рани або скасувати зв’язок.
+    usage: /graft [cancel | give <player>]
+    permission: stoneheart.use
+    permission-message: У тебе немає дозволу на використання Чужої рани.
+permissions:
+  stoneheart.admin:
+    description: Видати голку прищеплення гравцеві, який онлайн.
+    default: op
+  stoneheart.use:
+    description: Використовувати Чужу рану та отримувати голку через /graft.
+    default: op

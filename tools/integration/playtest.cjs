@@ -6,7 +6,14 @@ const { once } = require('node:events');
 const mineflayer = require('mineflayer');
 const { Rcon } = require('rcon-client');
 
-const local = path.resolve(__dirname, '../../.local-test');
+const local = process.env.WOUND_TEST_DIR ? path.resolve(process.env.WOUND_TEST_DIR) : path.resolve(__dirname, '../../.local-test');
+const language = process.env.WOUND_TEST_LANGUAGE || 'en';
+if (!['en', 'uk'].includes(language)) throw new Error('WOUND_TEST_LANGUAGE must be en or uk');
+const translations = Object.fromEntries(fs.readFileSync(path.resolve(__dirname, '../../src/main/lang', language, 'messages.properties'), 'utf8')
+  .split(/\r?\n/).filter(line => line.includes('=')).map(line => {
+    const i = line.indexOf('='); return [line.slice(0, i), line.slice(i + 1)];
+  }));
+const isMessage = (text, key) => text.includes(translations[key].split(/%[ds]/)[0]);
 const properties = Object.fromEntries(fs.readFileSync(path.join(local, 'server.properties'), 'utf8')
   .split(/\r?\n/).filter(line => line.includes('=')).map(line => {
     const i = line.indexOf('='); return [line.slice(0, i).trim(), line.slice(i + 1)];
@@ -34,7 +41,7 @@ async function login(name) {
   client.on('error', error => console.error('CLIENT', error.message));
   client.on('kicked', reason => console.error('KICKED', JSON.stringify(reason)));
   client.on('messagestr', text => {
-    messages.push(text); if (text.includes('[Чужа рана]')) console.log('CHAT', text);
+    messages.push(text); if (text.includes(translations.prefix)) console.log('CHAT', text);
   });
   client.on('particle', particle => particles.push(particle.name));
   client.on('bossBarCreated', bar => bosses.push(bar));
@@ -115,7 +122,8 @@ async function assertEnded(name, trigger) {
   await fresh(); await cast();
   const index = messages.length;
   await trigger();
-  await waitFor(() => messages.slice(index).some(t => /Час заклинання|Цілі розділив|недоступна|загинула|невразливою/.test(t)), name, 18000);
+  await waitFor(() => messages.slice(index).some(t => ['end.expired', 'end.range', 'end.unavailable', 'end.death', 'end.invulnerable']
+    .some(key => isMessage(t, key))), name, 18000);
   const before = await hp();
   const particleIndex = particles.length;
   await damage(sourceSelector);
@@ -130,6 +138,8 @@ async function main() {
   console.log(await command('version StoneHeart'));
   await fresh();
   check('/graft grants a marked needle', bot.heldItem.name === 'stick');
+  check(`needle name is localized (${language})`, (await command(`data get entity ${username} SelectedItem.components."minecraft:custom_name"`)).includes(translations['needle.name']));
+  check(`needle lore is localized (${language})`, (await command(`data get entity ${username} SelectedItem.components."minecraft:lore"`)).includes(translations['needle.lore1']));
   await equip('diamond_sword');
   let before = await hp();
   await attack();
@@ -137,9 +147,10 @@ async function main() {
   check('real unlinked sword attack damages source', baseline > 0);
   await command(`data merge entity ${sourceSelector} {Health:100f}`);
   await cast();
-  check('two different mobs create directed graft', messages.some(t => t.includes('Чужа рана сплетена')));
+  check('two different mobs create directed graft', messages.some(t => isMessage(t, 'cast.success')));
   check('directional thread reaches client', particles.includes('dust'));
   check('timer boss bar reaches client', bosses.length > 0);
+  check(`bossbar is localized (${language})`, String(bosses[0].title).includes(translations['spell.name']));
   await equip('diamond_sword');
   before = await hp(); await attack(); let after = await hp();
   check('sword no longer hurts source', before[0] === after[0]);
@@ -161,20 +172,20 @@ async function main() {
   await equip('stick');
   bot.setControlState('sneak', true); await pause(100); bot.activateItem();
   await pause(200); bot.deactivateItem(); bot.setControlState('sneak', false);
-  check('sneak-right-click air ends link', messages.some(t => t.includes('Розірвано твоїм жестом')));
+  check('sneak-right-click air ends link', messages.some(t => isMessage(t, 'end.cancel')));
   before = await hp(); await damage(sourceSelector); after = await hp();
   check('cancel restores ordinary damage', before[0] - after[0] === 4 && before[1] === after[1]);
   let index = messages.length;
   await bot.activateEntity(entity('cow')); await pause(150);
-  check('cancel retains cooldown', messages.slice(index).some(t => t.includes('Перезарядка:')));
+  check('cancel retains cooldown', messages.slice(index).some(t => isMessage(t, 'cooldown.chat')));
   bot.quit(); await pause(300); bot = await login(username); await equip('stick');
   index = messages.length; await bot.activateEntity(entity('cow')); await pause(150);
-  check('reconnect retains cooldown', messages.slice(index).some(t => t.includes('Перезарядка:')));
+  check('reconnect retains cooldown', messages.slice(index).some(t => isMessage(t, 'cooldown.chat')));
 
   await fresh();
   index = messages.length; await bot.activateEntity(entity('cow')); await pause(100);
   await bot.activateEntity(entity('cow')); await pause(150);
-  check('self link is rejected without spending selection', messages.slice(index).some(t => t.includes('Це та сама ціль')));
+  check('self link is rejected without spending selection', messages.slice(index).some(t => isMessage(t, 'error.same')));
   bot.chat('/graft cancel'); await pause(150);
   index = messages.length;
   bot._client.write('use_entity', { target: entity('cow').id, mouse: 0, hand: 1, sneaking: false }); await pause(150);
@@ -200,7 +211,7 @@ async function main() {
   await command(`graft give ${observer.username}`); await equip('stick', observer);
   index = messages.length;
   await observer.activateEntity(Object.values(observer.entities).find(e => e.name === 'cow')); await pause(200);
-  check('another caster cannot reuse a linked mob', messages.slice(index).some(t => t.includes('уже вплетений')));
+  check('another caster cannot reuse a linked mob', messages.slice(index).some(t => isMessage(t, 'error.busy')));
   await command(`give ${observer.username} diamond_sword`); await equip('diamond_sword', observer);
   before = await hp(); await attack('cow', observer); after = await hp();
   check('another player normal attack also transfers', before[0] === after[0] && before[1] > after[1]);
@@ -221,20 +232,20 @@ async function main() {
   await command(`tp ${username} 6.5 -60 0.5`); await pause(150);
   await bot.activateEntity(entity('sheep')); await pause(200);
   check('expired selection starts a new first target', messages.slice(index).some(t => t.includes('1/2:'))
-    && !messages.slice(index).some(t => t.includes('сплетена')));
+    && !messages.slice(index).some(t => isMessage(t, 'cast.success')));
 
   await fresh(); await cast();
   await command(`data merge entity ${recipientSelector} {Health:2f}`);
   before = await hp(); await damage(sourceSelector, 7);
   check('lethal transfer leaves source unharmed', await health(sourceSelector) === before[0]);
-  check('recipient death removes the link', messages.some(t => t.includes('Приймач загинув')));
+  check('recipient death removes the link', messages.some(t => isMessage(t, 'end.recipient-death')));
   before = await health(sourceSelector); await damage(sourceSelector);
   check('damage is normal immediately after recipient death', before - await health(sourceSelector) === 4);
 
   await fresh(); await command(`data merge entity ${recipientSelector} {Invulnerable:1b}`);
   index = messages.length; await cast();
-  check('invulnerable recipient cannot be linked', messages.slice(index).some(t => t.includes('вразливий моб'))
-    && !messages.slice(index).some(t => t.includes('сплетена')));
+  check('invulnerable recipient cannot be linked', messages.slice(index).some(t => isMessage(t, 'error.vulnerable'))
+    && !messages.slice(index).some(t => isMessage(t, 'cast.success')));
   console.log(`COMPLETE: ${checks.length} Foreign Wound live checks passed`);
 }
 
@@ -242,7 +253,7 @@ async function main() {
   let error;
   try { await main(); } catch (caught) { error = caught; console.error(caught.stack); }
   finally {
-    fs.writeFileSync(path.join(local, 'playtest-result.json'), JSON.stringify({ version: '2.0.0', startedAt,
+    fs.writeFileSync(path.join(local, `playtest-result-${language}.json`), JSON.stringify({ version: '2.1.0', language, startedAt,
       finishedAt: new Date().toISOString(), passed: checks, failure: error?.message || null,
       particleTypes: [...new Set(particles)] }, null, 2));
     if (observer) observer.quit();

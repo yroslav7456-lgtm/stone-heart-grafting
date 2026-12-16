@@ -25,17 +25,17 @@ final class Graft {
     }
 
     String ended(long tick, double range) {
-        if (!owner.isOnline()) return "Ти вийшов із гри.";
-        if (owner.isDead()) return "Заклинач загинув.";
-        if (!owner.hasPermission("stoneheart.use")) return "Немає дозволу на заклинання.";
-        if (tick >= expiresAt) return "Час заклинання вичерпано.";
-        if (source.isDead() || recipient.isDead()) return "Одна з цілей загинула.";
-        if (!source.isValid() || !recipient.isValid()) return "Одна з цілей більше недоступна.";
-        if (source.isInvulnerable() || recipient.isInvulnerable()) return "Одна з цілей стала невразливою.";
+        if (!owner.isOnline()) return "end.offline";
+        if (owner.isDead()) return "end.caster-death";
+        if (!owner.hasPermission("stoneheart.use")) return "end.permission";
+        if (tick >= expiresAt) return "end.expired";
+        if (source.isDead() || recipient.isDead()) return "end.death";
+        if (!source.isValid() || !recipient.isValid()) return "end.unavailable";
+        if (source.isInvulnerable() || recipient.isInvulnerable()) return "end.invulnerable";
         if (!near(owner.getLocation(), source.getLocation(), range)
                 || !near(owner.getLocation(), recipient.getLocation(), range)
                 || !near(source.getLocation(), recipient.getLocation(), range)) {
-            return "Цілі розділив світ або відстань понад " + (int) range + " блоки.";
+            return "end.range";
         }
         return null;
     }

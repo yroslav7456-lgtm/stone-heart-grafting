@@ -3,4 +3,5 @@ build/
 .idea/
 *.iml
 .local-test/
+.release-test/
 tools/integration/node_modules/

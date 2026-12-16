@@ -1,5 +1,5 @@
 name: StoneHeart
-version: '2.0.0'
+version: '${version}'
 main: ua.stoneheart.StoneHeartPlugin
 api-version: '1.21'
 description: Foreign Wound - graft incoming damage from one mob onto another.
@@ -9,10 +9,11 @@ commands:
     description: Receive a Foreign Wound needle or cancel your graft.
     usage: /graft [cancel | give <player>]
     permission: stoneheart.use
+    permission-message: You do not have permission to use Foreign Wound.
 permissions:
   stoneheart.admin:
     description: Give a grafting needle to an online player.
     default: op
   stoneheart.use:
-    description: Use the grafting needle and receive one with /stoneheart.
+    description: Use Foreign Wound and receive a needle with /graft.
     default: op
